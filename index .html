@@ -323,6 +323,20 @@ header .mascot-sticker {
                         </button>
                     </div>
                 </div>
+                <div id="clockInBar" class="theme-chip-bg rounded-xl border-2 border-[var(--theme-border)] p-2.5 flex flex-wrap items-center justify-between gap-2">
+    <div class="text-xs">
+        <span class="font-bold">今日打卡：</span>
+        <span id="clockStatusText" class="text-[var(--theme-muted)]">尚未上班</span>
+    </div>
+    <div class="flex items-center gap-1.5">
+        <button type="button" onclick="clockInWork()" class="text-xs px-3 py-1.5 rounded-xl theme-accent-bg border-2 border-[var(--theme-border)] shadow-[2px_2px_0_var(--theme-border)] font-bold">
+            上班
+        </button>
+        <button type="button" onclick="clockOutWork()" class="text-xs px-3 py-1.5 rounded-xl theme-btn border-2 shadow-[2px_2px_0_var(--theme-border)] font-bold">
+            下班
+        </button>
+    </div>
+</div>
                 <div id="calendarContainer"></div>
             </div>
         </div>
@@ -1259,10 +1273,11 @@ header .mascot-sticker {
                         const dayStr = addDaysStr(weekStart, c), dObj = parseDateStr(dayStr);
                         const isCurrentMonth = (dObj.getMonth() + 1) === month, isToday = dayStr === todayStr, isSelected = dayStr === selectedDayStr;
                         const dayExp = transactions.filter(tx => tx.date === dayStr && tx.type === 'expense').reduce((s, tx) => s + tx.amount, 0);
+                        const clockBadge = getClockBadgeForDay(dayStr);
                         const timedOccs = occurrences.filter(o => !o.allDay && dayStr >= o.occStart && dayStr <= o.occEnd).sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
                         const timedHtml = timedOccs.slice(0, 2).map(o => `<div onclick="event.stopPropagation(); openEventModal('${o.id}')" class="text-[8px] leading-tight truncate px-0.5 flex items-center gap-0.5"><span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${t.deep};"></span><span class="truncate">${(o.startTime || '').slice(0,5)} ${o.title}</span></div>`).join('');
                         const cellBgStyle = isSelected ? `background-color:${t.accent};` : (isCurrentMonth ? `background-color:${t.surface};` : `background-color:${t.bg}; opacity:0.65;`);
-                        cellsHtml += `<div onclick="selectDay('${dayStr}')" style="${cellBgStyle}" class="min-h-[86px] border-r border-b border-[var(--theme-border)] flex flex-col cursor-pointer transition"><div class="flex justify-between items-center px-1 pt-0.5"><span class="text-[11px] font-bold w-5 h-5 flex items-center justify-center ${isToday ? 'rounded-full border border-[var(--theme-border)]' : ''}" style="${isToday ? `background:${t.deep};color:${t.onDeep};` : ''}">${dObj.getDate()}</span>${dayExp > 0 ? `<span class="text-[8px] text-[#9A4E45] font-bold">-${dayExp}</span>` : ''}</div><div class="mt-[38px] space-y-0.5 overflow-hidden">${timedHtml}</div></div>`;
+                       cellsHtml += `<div onclick="selectDay('${dayStr}')" style="${cellBgStyle}" class="min-h-[86px] border-r border-b border-[var(--theme-border)] flex flex-col cursor-pointer transition"><div class="flex justify-between items-center gap-0.5 px-1 pt-0.5"><div class="flex items-center gap-0.5 min-w-0"><span class="text-[11px] font-bold w-5 h-5 flex items-center justify-center shrink-0 ${isToday ? 'rounded-full border border-[var(--theme-border)]' : ''}" style="${isToday ? `background:${t.deep};color:${t.onDeep};` : ''}">${dObj.getDate()}</span>${clockBadge}</div>${dayExp > 0 ? `<span class="text-[8px] text-[#9A4E45] font-bold shrink-0">-${dayExp}</span>` : ''}</div><div class="mt-[38px] space-y-0.5 overflow-hidden">${timedHtml}</div></div>`;
                     }
                     html += `<div class="relative grid grid-cols-7">${barsOverlayHtml}${cellsHtml}</div>`;
                 }
@@ -1644,6 +1659,134 @@ header .mascot-sticker {
             const t = themes[currentTheme] || themes.monet_river;
             chartInstance = new Chart(ctx, { type: 'doughnut', data: { labels, datasets: [{ data, backgroundColor: t.chart, borderWidth: 2, borderColor: '#4A4643' }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { font: { family: 'LXGW WenKai TC' }, color: '#2E2B29' } } } } });
         }
+let clockRecords = JSON.parse(localStorage.getItem('simple_account_clockins')) || [];
+
+function ensureClockCategory() {
+    let cat = eventCategories.find(c => c.id === 'ev_work_clock');
+    if (!cat) {
+        cat = { id: 'ev_work_clock', name: '打卡', slot: 2 };
+        eventCategories.push(cat);
+        localStorage.setItem('simple_account_ev_cats_v2', JSON.stringify(eventCategories));
+    }
+    return cat.id;
+}
+
+function nowHHMM() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function toMinutes(hhmm) {
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+}
+
+function syncClockToCalendar(rec) {
+    const catId = ensureClockCategory();
+    const evId = 'clock_ev_' + rec.date;
+    let durationText = '';
+    let endTime = rec.checkOut || rec.checkIn;
+
+    if (rec.checkIn && rec.checkOut) {
+        let diffMins = toMinutes(rec.checkOut) - toMinutes(rec.checkIn);
+        if (diffMins < 0) diffMins += 24 * 60; // 跨午夜備援
+        const hoursRounded = Math.round((diffMins / 60) * 10) / 10;
+        durationText = ` (${hoursRounded.toFixed(1)}h)`;
+        endTime = rec.checkOut;
+    } else {
+        const [h, m] = rec.checkIn.split(':').map(Number);
+        endTime = `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+
+    const title = rec.checkOut
+        ? `打卡 ${rec.checkIn}-${rec.checkOut}${durationText}`
+        : `上班打卡 ${rec.checkIn}`;
+
+    const evObj = {
+        id: evId,
+        source: 'clock',
+        date: rec.date,
+        startDate: rec.date,
+        endDate: rec.date,
+        allDay: false,
+        startTime: rec.checkIn,
+        endTime,
+        title,
+        location: '',
+        categoryId: catId,
+        note: rec.checkOut ? `工時：${durationText.replace(/[()]/g, '')}` : '尚未下班打卡',
+        repeat: { freq: 'none', interval: 1, unit: 'days', weekdays: [], endType: 'never', until: '', count: 10 }
+    };
+
+    const idx = calendarEvents.findIndex(e => e.id === evId);
+    if (idx !== -1) calendarEvents[idx] = evObj;
+    else calendarEvents.push(evObj);
+    localStorage.setItem('simple_account_events', JSON.stringify(calendarEvents));
+}
+function getClockBadgeForDay(dayStr) {
+    const rec = (clockRecords || []).find(r => r.date === dayStr);
+    if (!rec || !rec.checkIn) return '';
+    if (!rec.checkOut) return `<span class="px-1 py-[1px] rounded bg-[var(--theme-accent)] border border-[var(--theme-border)] text-[8px] font-bold leading-none text-[#2E2B29]">上班中</span>`;
+    let diffMins = toMinutes(rec.checkOut) - toMinutes(rec.checkIn);
+    if (diffMins < 0) diffMins += 24 * 60;
+    const hours = (Math.round((diffMins / 60) * 10) / 10).toFixed(1);
+    return `<span class="px-1 py-[1px] rounded bg-[var(--theme-deep)] border border-[var(--theme-border)] text-[8px] font-bold leading-none text-[var(--theme-on-deep)]">${hours}h</span>`;
+}
+function renderClockStatus() {
+    const el = document.getElementById('clockStatusText');
+    if (!el) return;
+    const today = formatDateStr(new Date());
+    const rec = clockRecords.find(r => r.date === today);
+    if (!rec || !rec.checkIn) {
+        el.innerText = '尚未上班';
+        return;
+    }
+    if (!rec.checkOut) {
+        el.innerText = `上班 ${rec.checkIn}（尚未下班）`;
+        return;
+    }
+    let diffMins = toMinutes(rec.checkOut) - toMinutes(rec.checkIn);
+    if (diffMins < 0) diffMins += 24 * 60;
+    const hoursRounded = (Math.round((diffMins / 60) * 10) / 10).toFixed(1);
+    el.innerText = `${rec.checkIn} - ${rec.checkOut}（${hoursRounded} 小時）`;
+}
+
+function clockInWork() {
+    const today = formatDateStr(new Date());
+    const time = nowHHMM();
+    let rec = clockRecords.find(r => r.date === today);
+    if (!rec) {
+        rec = { date: today, checkIn: time, checkOut: '' };
+        clockRecords.unshift(rec);
+    } else {
+        rec.checkIn = time;
+    }
+    localStorage.setItem('simple_account_clockins', JSON.stringify(clockRecords));
+    syncClockToCalendar(rec);
+    renderClockStatus();
+    if (activeView === 'calendar') renderCalendar();
+}
+
+function clockOutWork() {
+    const today = formatDateStr(new Date());
+    const time = nowHHMM();
+    let rec = clockRecords.find(r => r.date === today);
+    if (!rec || !rec.checkIn) {
+        alert('今天還沒按上班打卡喔！');
+        return;
+    }
+    rec.checkOut = time;
+    localStorage.setItem('simple_account_clockins', JSON.stringify(clockRecords));
+    syncClockToCalendar(rec);
+    renderClockStatus();
+    if (activeView === 'calendar') renderCalendar();
+}
+
+const _origWindowOnload = window.onload;
+window.onload = function() {
+    if (typeof _origWindowOnload === 'function') _origWindowOnload();
+    renderClockStatus();
+};
     </script>
 </body>
 </html>
