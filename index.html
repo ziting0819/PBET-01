@@ -186,6 +186,24 @@
             animation: burstFly 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
         .hour-row { height: 44px; }
+        #eventTimeRangeRow,
+#eventAllDayDateRangeRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+#eventModal input[type="time"],
+#eventModal input[type="date"] {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    -webkit-appearance: none;
+    appearance: none;
+}
+@media (max-width: 420px) {
+    #eventTimeRangeRow {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
         /* 強制鎖定所有去背貼紙大小，只當邊角探頭 */
 .mascot-sticker {
     width: auto !important;
